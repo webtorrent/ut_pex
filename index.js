@@ -7,7 +7,9 @@ import bencode from 'bencode'
 
 const PEX_INTERVAL = 65000 // just over one minute
 const PEX_MAX_PEERS = 50 // max number of peers to advertise per PEX message
-const PEX_MIN_ALLOWED_INTERVAL = 60000 // should not receive messages below this interval
+const PEX_MAX_REMOTE_PEERS = 50 // max number of peers to accept from a remote peer for each IP version, same as libtorrent
+const PEX_MIN_ALLOWED_INTERVAL = 60000 // should not receive more than PEX_MAX_MESSAGES in this interval
+const PEX_MAX_MESSAGES = 6 // the network can delay messages, so they can arrive close together
 
 const FLAGS = {
   prefersEncryption: 0x01,
@@ -24,7 +26,7 @@ export default () => {
 
       this._wire = wire
       this._intervalId = null
-      this._lastMessageTimestamp = 0
+      this._messageTimestamps = []
 
       this.reset()
     }
@@ -36,6 +38,8 @@ export default () => {
       clearInterval(this._intervalId)
       this._intervalId = setInterval(() => this._sendMessage(), PEX_INTERVAL)
       if (this._intervalId.unref) this._intervalId.unref()
+      // Before the extended handshake, the wire cannot send extension messages
+      if (this._wire.peerExtendedMapping.ut_pex) this._sendMessage()
     }
 
     /**
@@ -74,7 +78,7 @@ export default () => {
     _addPeer (peer, flags, version) {
       if (!peer.includes(':')) return // disregard invalid peers
       if (peer in this._remoteAddedPeers) return // never advertise peer the remote wire already sent us
-      if (peer in this._localDroppedPeers) delete this._localDroppedPeers[peer]
+      if (peer in this._localDroppedPeers) return delete this._localDroppedPeers[peer] // the remote wire still has this peer
       this._localAddedPeers[peer] = { ip: version, flags }
     }
 
@@ -95,7 +99,7 @@ export default () => {
     _dropPeer (peer, version) {
       if (!peer.includes(':')) return // disregard invalid peers
       if (peer in this._remoteDroppedPeers) return // never advertise peer the remote wire already sent us
-      if (peer in this._localAddedPeers) delete this._localAddedPeers[peer]
+      if (peer in this._localAddedPeers) return delete this._localAddedPeers[peer] // the remote wire never got this peer
       this._localDroppedPeers[peer] = { ip: version }
     }
 
@@ -120,12 +124,12 @@ export default () => {
       // check message rate
       const currentMessageTimestamp = Date.now()
 
-      if (currentMessageTimestamp - this._lastMessageTimestamp < PEX_MIN_ALLOWED_INTERVAL) {
+      this._messageTimestamps.push(currentMessageTimestamp)
+      if (this._messageTimestamps.length > PEX_MAX_MESSAGES &&
+          currentMessageTimestamp - this._messageTimestamps.shift() < PEX_MIN_ALLOWED_INTERVAL) {
         this.reset()
         this._wire.destroy()
         return this.emit('warning', new Error('Peer disconnected for sending PEX messages too frequently'))
-      } else {
-        this._lastMessageTimestamp = currentMessageTimestamp
       }
 
       let message
@@ -133,10 +137,32 @@ export default () => {
       try {
         message = bencode.decode(buf)
 
+        // Read the dropped peers first, they make room for the added peers
+        if (message.dropped) {
+          compact2string.multi(Buffer.from(message.dropped)).forEach(peer => {
+            if (!(peer in this._remoteAddedPeers)) return // the peer did not send us this address, or it was above the limit
+            delete this._remoteAddedPeers[peer]
+            this._remoteDroppedPeers[peer] = { ip: 4 }
+            this.emit('dropped', peer)
+          })
+        }
+
+        if (message.dropped6) {
+          compact2string.multi6(Buffer.from(message.dropped6)).forEach(peer => {
+            if (!(peer in this._remoteAddedPeers)) return
+            delete this._remoteAddedPeers[peer]
+            this._remoteDroppedPeers[peer] = { ip: 6 }
+            this.emit('dropped', peer)
+          })
+        }
+
+        const countAdded = version => Object.values(this._remoteAddedPeers).filter(({ ip }) => ip === version).length
+
         if (message.added) {
+          let room = PEX_MAX_REMOTE_PEERS - countAdded(4)
           compact2string.multi(Buffer.from(message.added)).forEach((peer, idx) => {
-            delete this._remoteDroppedPeers[peer]
-            if (!(peer in this._remoteAddedPeers)) {
+            if (!(peer in this._remoteAddedPeers) && room-- > 0) {
+              delete this._remoteDroppedPeers[peer]
               const flags = message['added.f']?.[idx]
               this._remoteAddedPeers[peer] = { ip: 4, flags }
               this.emit('peer', peer, this._decodeFlags(flags))
@@ -145,32 +171,13 @@ export default () => {
         }
 
         if (message.added6) {
+          let room = PEX_MAX_REMOTE_PEERS - countAdded(6)
           compact2string.multi6(Buffer.from(message.added6)).forEach((peer, idx) => {
-            delete this._remoteDroppedPeers[peer]
-            if (!(peer in this._remoteAddedPeers)) {
+            if (!(peer in this._remoteAddedPeers) && room-- > 0) {
+              delete this._remoteDroppedPeers[peer]
               const flags = message['added6.f']?.[idx]
               this._remoteAddedPeers[peer] = { ip: 6, flags }
               this.emit('peer', peer, this._decodeFlags(flags))
-            }
-          })
-        }
-
-        if (message.dropped) {
-          compact2string.multi(Buffer.from(message.dropped)).forEach(peer => {
-            delete this._remoteAddedPeers[peer]
-            if (!(peer in this._remoteDroppedPeers)) {
-              this._remoteDroppedPeers[peer] = { ip: 4 }
-              this.emit('dropped', peer)
-            }
-          })
-        }
-
-        if (message.dropped6) {
-          compact2string.multi6(Buffer.from(message.dropped6)).forEach(peer => {
-            delete this._remoteAddedPeers[peer]
-            if (!(peer in this._remoteDroppedPeers)) {
-              this._remoteDroppedPeers[peer] = { ip: 6 }
-              this.emit('dropped', peer)
             }
           })
         }
@@ -212,6 +219,7 @@ export default () => {
     _sendMessage () {
       const localAdded = Object.keys(this._localAddedPeers).slice(0, PEX_MAX_PEERS)
       const localDropped = Object.keys(this._localDroppedPeers).slice(0, PEX_MAX_PEERS)
+      if (!localAdded.length && !localDropped.length) return
 
       const _isIPv4 = (peers, addr) => peers[addr].ip === 4
       const _isIPv6 = (peers, addr) => peers[addr].ip === 6
