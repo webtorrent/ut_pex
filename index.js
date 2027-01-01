@@ -75,7 +75,7 @@ export default () => {
     _addPeer (peer, flags, version) {
       if (!peer.includes(':')) return // disregard invalid peers
       if (peer in this._remoteAddedPeers) return // never advertise peer the remote wire already sent us
-      if (peer in this._localDroppedPeers) delete this._localDroppedPeers[peer]
+      if (peer in this._localDroppedPeers) return delete this._localDroppedPeers[peer] // the remote wire still has this peer
       this._localAddedPeers[peer] = { ip: version, flags }
     }
 
@@ -96,7 +96,7 @@ export default () => {
     _dropPeer (peer, version) {
       if (!peer.includes(':')) return // disregard invalid peers
       if (peer in this._remoteDroppedPeers) return // never advertise peer the remote wire already sent us
-      if (peer in this._localAddedPeers) delete this._localAddedPeers[peer]
+      if (peer in this._localAddedPeers) return delete this._localAddedPeers[peer] // the remote wire never got this peer
       this._localDroppedPeers[peer] = { ip: version }
     }
 

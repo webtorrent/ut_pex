@@ -120,7 +120,7 @@ test('should add to localAddedPeers when addPeer6 with flags', t => {
   t.end()
 })
 
-test('should add to localAddedPeers and remove from localDroppedPeers when addPeer', t => {
+test('should only remove from localDroppedPeers when addPeer receives a peer that the remote wire still has', t => {
   const Extension = utPex()
   const wire = new Protocol()
   const pex = new Extension(wire)
@@ -130,7 +130,7 @@ test('should add to localAddedPeers and remove from localDroppedPeers when addPe
   pex.addPeer(peer)
 
   t.notOk(pex._localDroppedPeers[peer])
-  t.ok(pex._localAddedPeers[peer])
+  t.notOk(pex._localAddedPeers[peer])
   t.end()
 })
 
@@ -185,7 +185,7 @@ test('should add to localDroppedPeers when dropPeer6', t => {
   t.end()
 })
 
-test('should add to localDroppedPeers and remove from localAddedPeers when dropPeer', t => {
+test('should only remove from localAddedPeers when dropPeer receives a peer that the remote wire never got', t => {
   const Extension = utPex()
   const wire = new Protocol()
   const pex = new Extension(wire)
@@ -195,7 +195,7 @@ test('should add to localDroppedPeers and remove from localAddedPeers when dropP
   pex.dropPeer(peer)
 
   t.notOk(pex._localAddedPeers[peer])
-  t.ok(pex._localDroppedPeers[peer])
+  t.notOk(pex._localDroppedPeers[peer])
   t.end()
 })
 
