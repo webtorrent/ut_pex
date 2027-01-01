@@ -654,7 +654,8 @@ test('should _sendMessage when a localDropped has an IPv6 address', t => {
 
 // limits
 
-const addresses = count => Array.from({ length: count }, (_, i) => `10.0.0.${i}:6881`)
+const addresses = (count, prefix = '10.0') => Array.from({ length: count }, (_, i) => `${prefix}.${i >> 8}.${i & 255}:6881`)
+const addresses6 = count => Array.from({ length: count }, (_, i) => `[2001:db8::${(i + 1).toString(16)}]:6881`)
 
 function setup () {
   const wire = new Protocol()
@@ -681,4 +682,27 @@ test('should disconnect a peer that sends too many messages', t => {
   pex.on('warning', err => t.equal(err.message, 'Peer disconnected for sending PEX messages too frequently'))
 
   for (const peer of addresses(7)) pex.onMessage(bencode.encode({ added: string2compact(peer) }))
+})
+
+test('should accept a limited number of peers, and more when the remote peer drops some', t => {
+  const { pex, peers } = setup()
+
+  pex.onMessage(bencode.encode({ added: string2compact(addresses(20000)), added6: string2compact(addresses6(100)) }))
+  t.equal(peers.length, 100, '50 for each IP version')
+
+  pex.onMessage(bencode.encode({ added: string2compact(addresses(20, '10.1')), dropped: string2compact(addresses(20)) }))
+  t.deepEqual(peers.slice(100), addresses(20, '10.1'))
+  t.end()
+})
+
+test('should ignore dropped peers that the remote peer never sent', t => {
+  const { pex } = setup()
+  let dropped = 0
+  pex.on('dropped', () => { dropped++ })
+
+  pex.onMessage(bencode.encode({ dropped: string2compact(addresses(1000)), dropped6: string2compact(addresses6(1000)) }))
+
+  t.equal(dropped, 0)
+  t.equal(Object.keys(pex._remoteDroppedPeers).length, 0)
+  t.end()
 })

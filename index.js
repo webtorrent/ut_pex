@@ -7,6 +7,7 @@ import bencode from 'bencode'
 
 const PEX_INTERVAL = 65000 // just over one minute
 const PEX_MAX_PEERS = 50 // max number of peers to advertise per PEX message
+const PEX_MAX_REMOTE_PEERS = 50 // max number of peers to accept from a remote peer for each IP version, same as libtorrent
 const PEX_MIN_ALLOWED_INTERVAL = 60000 // should not receive more than PEX_MAX_MESSAGES in this interval
 const PEX_MAX_MESSAGES = 6 // the network can delay messages, so they can arrive close together
 
@@ -134,10 +135,32 @@ export default () => {
       try {
         message = bencode.decode(buf)
 
+        // Read the dropped peers first, they make room for the added peers
+        if (message.dropped) {
+          compact2string.multi(Buffer.from(message.dropped)).forEach(peer => {
+            if (!(peer in this._remoteAddedPeers)) return // the peer did not send us this address, or it was above the limit
+            delete this._remoteAddedPeers[peer]
+            this._remoteDroppedPeers[peer] = { ip: 4 }
+            this.emit('dropped', peer)
+          })
+        }
+
+        if (message.dropped6) {
+          compact2string.multi6(Buffer.from(message.dropped6)).forEach(peer => {
+            if (!(peer in this._remoteAddedPeers)) return
+            delete this._remoteAddedPeers[peer]
+            this._remoteDroppedPeers[peer] = { ip: 6 }
+            this.emit('dropped', peer)
+          })
+        }
+
+        const countAdded = version => Object.values(this._remoteAddedPeers).filter(({ ip }) => ip === version).length
+
         if (message.added) {
+          let room = PEX_MAX_REMOTE_PEERS - countAdded(4)
           compact2string.multi(Buffer.from(message.added)).forEach((peer, idx) => {
-            delete this._remoteDroppedPeers[peer]
-            if (!(peer in this._remoteAddedPeers)) {
+            if (!(peer in this._remoteAddedPeers) && room-- > 0) {
+              delete this._remoteDroppedPeers[peer]
               const flags = message['added.f']?.[idx]
               this._remoteAddedPeers[peer] = { ip: 4, flags }
               this.emit('peer', peer, this._decodeFlags(flags))
@@ -146,32 +169,13 @@ export default () => {
         }
 
         if (message.added6) {
+          let room = PEX_MAX_REMOTE_PEERS - countAdded(6)
           compact2string.multi6(Buffer.from(message.added6)).forEach((peer, idx) => {
-            delete this._remoteDroppedPeers[peer]
-            if (!(peer in this._remoteAddedPeers)) {
+            if (!(peer in this._remoteAddedPeers) && room-- > 0) {
+              delete this._remoteDroppedPeers[peer]
               const flags = message['added6.f']?.[idx]
               this._remoteAddedPeers[peer] = { ip: 6, flags }
               this.emit('peer', peer, this._decodeFlags(flags))
-            }
-          })
-        }
-
-        if (message.dropped) {
-          compact2string.multi(Buffer.from(message.dropped)).forEach(peer => {
-            delete this._remoteAddedPeers[peer]
-            if (!(peer in this._remoteDroppedPeers)) {
-              this._remoteDroppedPeers[peer] = { ip: 4 }
-              this.emit('dropped', peer)
-            }
-          })
-        }
-
-        if (message.dropped6) {
-          compact2string.multi6(Buffer.from(message.dropped6)).forEach(peer => {
-            delete this._remoteAddedPeers[peer]
-            if (!(peer in this._remoteDroppedPeers)) {
-              this._remoteDroppedPeers[peer] = { ip: 6 }
-              this.emit('dropped', peer)
             }
           })
         }
