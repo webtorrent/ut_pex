@@ -85,7 +85,8 @@ net.createServer(socket => {
 ### start
 
 Start sending regular PEX updates to the remote peer. Use `addPeer` and `dropPeer` to control the
-content of PEX messages. PEX messages will be sent once every ~65 seconds.
+content of PEX messages. The first PEX message is sent immediately if the remote peer supports `ut_pex`,
+the next messages are sent every ~65 seconds. If there is nothing to send, no message is sent.
 
 ```js
 wire.ut_pex.start()

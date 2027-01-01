@@ -38,6 +38,8 @@ export default () => {
       clearInterval(this._intervalId)
       this._intervalId = setInterval(() => this._sendMessage(), PEX_INTERVAL)
       if (this._intervalId.unref) this._intervalId.unref()
+      // Before the extended handshake, the wire cannot send extension messages
+      if (this._wire.peerExtendedMapping.ut_pex) this._sendMessage()
     }
 
     /**
@@ -217,6 +219,7 @@ export default () => {
     _sendMessage () {
       const localAdded = Object.keys(this._localAddedPeers).slice(0, PEX_MAX_PEERS)
       const localDropped = Object.keys(this._localDroppedPeers).slice(0, PEX_MAX_PEERS)
+      if (!localAdded.length && !localDropped.length) return
 
       const _isIPv4 = (peers, addr) => peers[addr].ip === 4
       const _isIPv6 = (peers, addr) => peers[addr].ip === 6

@@ -460,20 +460,10 @@ test('should add to remoteDroppedPeers when onMessage dropped6', t => {
 
 // _sendMessage
 
-test('should _sendMessage with empty added and empty dropped', t => {
-  t.plan(2)
-
+test('should not _sendMessage with empty added and empty dropped', t => {
   class ProtocolMock {
-    extended (ext, obj) {
-      t.equal(ext, 'ut_pex')
-      t.deepEqual(obj, {
-        added: Buffer.alloc(0),
-        'added.f': Buffer.alloc(0),
-        dropped: Buffer.alloc(0),
-        added6: Buffer.alloc(0),
-        'added6.f': Buffer.alloc(0),
-        dropped6: Buffer.alloc(0)
-      })
+    extended () {
+      t.fail('no message must be sent')
     }
   }
 
@@ -482,6 +472,7 @@ test('should _sendMessage with empty added and empty dropped', t => {
   const pex = new Extension(wire)
 
   pex._sendMessage()
+  t.end()
 })
 
 test('should _sendMessage when a localAdded has an IPv4 address', t => {
@@ -705,4 +696,24 @@ test('should ignore dropped peers that the remote peer never sent', t => {
   t.equal(dropped, 0)
   t.equal(Object.keys(pex._remoteDroppedPeers).length, 0)
   t.end()
+})
+
+test('should send the first message immediately', t => {
+  const wire1 = new Protocol()
+  const wire2 = new Protocol()
+  wire1.pipe(wire2).pipe(wire1)
+  wire1.use(utPex())
+  wire2.use(utPex())
+
+  wire1.ut_pex.start() // does nothing before the handshake, but must not throw
+  wire1.ut_pex.addPeer('127.0.0.1:6889')
+  wire1.once('extended', () => wire1.ut_pex.start())
+  wire2.ut_pex.on('peer', peer => {
+    t.equal(peer, '127.0.0.1:6889')
+    wire1.ut_pex.stop()
+    t.end()
+  })
+
+  wire2.on('handshake', () => wire2.handshake(Buffer.from('01234567890123456789'), Buffer.from('12345678901234567890')))
+  wire1.handshake(Buffer.from('01234567890123456789'), Buffer.from('01234567890123456789'))
 })
