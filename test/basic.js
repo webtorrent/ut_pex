@@ -651,3 +651,34 @@ test('should _sendMessage when a localDropped has an IPv6 address', t => {
 
   pex._sendMessage()
 })
+
+// limits
+
+const addresses = count => Array.from({ length: count }, (_, i) => `10.0.0.${i}:6881`)
+
+function setup () {
+  const wire = new Protocol()
+  wire.use(utPex())
+  const peers = []
+  wire.ut_pex.on('peer', peer => peers.push(peer))
+  return { wire, pex: wire.ut_pex, peers }
+}
+
+test('should accept messages that the network delivers close together', t => {
+  const { pex, peers } = setup()
+  pex.on('warning', err => t.fail(err))
+
+  for (const peer of addresses(6)) pex.onMessage(bencode.encode({ added: string2compact(peer) }))
+
+  t.equal(peers.length, 6)
+  t.end()
+})
+
+test('should disconnect a peer that sends too many messages', t => {
+  t.plan(2)
+  const { wire, pex } = setup()
+  wire.on('close', () => t.pass('disconnected'))
+  pex.on('warning', err => t.equal(err.message, 'Peer disconnected for sending PEX messages too frequently'))
+
+  for (const peer of addresses(7)) pex.onMessage(bencode.encode({ added: string2compact(peer) }))
+})

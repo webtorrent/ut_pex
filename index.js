@@ -7,7 +7,8 @@ import bencode from 'bencode'
 
 const PEX_INTERVAL = 65000 // just over one minute
 const PEX_MAX_PEERS = 50 // max number of peers to advertise per PEX message
-const PEX_MIN_ALLOWED_INTERVAL = 60000 // should not receive messages below this interval
+const PEX_MIN_ALLOWED_INTERVAL = 60000 // should not receive more than PEX_MAX_MESSAGES in this interval
+const PEX_MAX_MESSAGES = 6 // the network can delay messages, so they can arrive close together
 
 const FLAGS = {
   prefersEncryption: 0x01,
@@ -24,7 +25,7 @@ export default () => {
 
       this._wire = wire
       this._intervalId = null
-      this._lastMessageTimestamp = 0
+      this._messageTimestamps = []
 
       this.reset()
     }
@@ -120,12 +121,12 @@ export default () => {
       // check message rate
       const currentMessageTimestamp = Date.now()
 
-      if (currentMessageTimestamp - this._lastMessageTimestamp < PEX_MIN_ALLOWED_INTERVAL) {
+      this._messageTimestamps.push(currentMessageTimestamp)
+      if (this._messageTimestamps.length > PEX_MAX_MESSAGES &&
+          currentMessageTimestamp - this._messageTimestamps.shift() < PEX_MIN_ALLOWED_INTERVAL) {
         this.reset()
         this._wire.destroy()
         return this.emit('warning', new Error('Peer disconnected for sending PEX messages too frequently'))
-      } else {
-        this._lastMessageTimestamp = currentMessageTimestamp
       }
 
       let message
